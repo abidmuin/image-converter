@@ -1,6 +1,6 @@
 import os
 from tkinter import Tk, Label, Button, Entry, filedialog, StringVar, OptionMenu, messagebox, Checkbutton, BooleanVar
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 def browse_images():
@@ -39,18 +39,33 @@ def convert_images():
 
     for f in files:
         try:
-            img = Image.open(f)
+            img = ImageOps.exif_transpose(Image.open(f))
 
             if grayscale_var.get():
                 img = img.convert("L")  # Grayscale
             else:
-                img = img.convert("RGB")
+                # Keep alpha for PNG, else convert to RGB
+                if format_selected.lower() == "png":
+                    img = img.convert("RGBA")
+                else:
+                    img = img.convert("RGB")
 
+            # Resize image
             width, height = img.size
             img = img.resize(
                 (width * resize_percent // 100, height * resize_percent // 100),
                 Image.Resampling.LANCZOS
             )
+
+            # Flatten if converting to JPEG and image has alpha channel
+            if format_selected.lower() in ["jpg", "jpeg"] and img.mode == "RGBA":
+                background = Image.new("RGB", img.size, (255, 255, 255))
+                background.paste(img, mask=img.split()[3])  # Use alpha channel as mask
+                img = background
+
+            # Strip metadata
+            img.info.pop("exif", None)
+            img.info.pop("icc_profile", None)
 
             filename = os.path.splitext(os.path.basename(f))[0]
             out_path = os.path.join(out_dir, f"{filename}_converted.{format_selected.lower()}")
@@ -58,11 +73,15 @@ def convert_images():
             save_kwargs = {
                 "format": format_selected,
                 "quality": quality,
+                "optimize": True,
             }
-            if strip_metadata_var.get():
-                save_kwargs["optimize"] = True
+
+            # Use progressive for JPEGs
+            if format_selected.lower() in ["jpg", "jpeg"]:
+                save_kwargs["progressive"] = True
 
             img.save(out_path, **save_kwargs)
+
         except Exception as e:
             messagebox.showerror("Error", f"Error processing {f}:\n{e}")
             return
